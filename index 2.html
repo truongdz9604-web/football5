@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Bóng đá 5v5</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b1d15;color:#eef5ec;font:600 16px system-ui,sans-serif;touch-action:none;overflow:hidden;user-select:none}
+canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block}
+.panel{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0b1d15ee;padding:16px;text-align:center}
+.panel h1{margin:0;font-size:28px}
+input,button{font:inherit;border-radius:10px;border:0;padding:12px 16px}
+input{width:220px;text-align:center}
+button{background:#ffcf33;color:#111;font-weight:800}
+.teams{display:flex;gap:24px}.teams div{min-width:130px}.t0 b{color:#ffcf33}.t1 b{color:#3b82f6}
+.hidden{display:none!important}
+#hud{position:fixed;top:6px;left:0;right:0;text-align:center;font-size:20px;font-weight:800;pointer-events:none}
+#role{position:fixed;top:8px;left:12px;font-size:13px;opacity:.85;pointer-events:none}
+#banner{position:fixed;top:30%;left:0;right:0;text-align:center;white-space:pre-line;font-size:32px;font-weight:900;pointer-events:none;text-shadow:0 2px 12px #000}
+#rot{position:fixed;inset:0;background:#0b1d15;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;z-index:9;font-size:20px}
+@media (orientation:portrait){#rot{display:flex}}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="hud"></div><div id="role"></div><div id="banner"></div>
+<div id="join" class="panel"><h1>Bóng đá 5v5</h1><input id="name" placeholder="Tên của bạn" maxlength="12"><button id="go">Vào phòng</button><div id="msg"></div></div>
+<div id="lobby" class="panel hidden"><h1>Phòng chờ</h1><div class="teams"><div class="t0"><b>Đội Vàng</b><div id="l0"></div></div><div class="t1"><b>Đội Xanh</b><div id="l1"></div></div></div>
+<div>Chỗ trống sẽ do bot chơi thay. Vị trí được chọn ngẫu nhiên khi bắt đầu.</div><button id="start">Bắt đầu trận</button></div>
+<div id="rot">Xoay ngang điện thoại để chơi</div>
+<script>
+const $=s=>document.querySelector(s),cv=$('#c'),g=cv.getContext('2d');
+const W=1000,H=600,PAD=26,PR=18,BR=9;
+const VN={GK:'Thủ môn',DEF:'Hậu vệ',CB:'Trung vệ',MID:'Tiền vệ',FWD:'Tiền đạo'},AB={GK:'TM',DEF:'HV',CB:'TrV',MID:'TiV',FWD:'TĐ'};
+const TN=['Vàng','Xanh'],COL=['#ffcf33','#3b82f6'];
+let ws,roster=[],me=0,rph='lobby',S=null,disp=[],ball={x:W/2,y:H/2},bannerT=0;
+function connect(name){
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+  ws.onopen=()=>ws.send(JSON.stringify({t:'join',name}));
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.t==='full'){$('#msg').textContent='Phòng đã đủ người.';return}
+    if(m.t==='roster'){const was=rph;roster=m.players;me=m.you;rph=m.phase;ui(was)}
+    if(m.t==='s'){S=m;hud()}
+  };
+  ws.onclose=()=>{$('#join').classList.remove('hidden');$('#msg').textContent='Mất kết nối. Tải lại trang để vào lại.'};
+}
+$('#go').onclick=()=>{$('#go').disabled=true;connect($('#name').value.trim()||'Cầu thủ')};
+$('#start').onclick=()=>ws.send(JSON.stringify({t:'start'}));
+function ui(was){
+  $('#join').classList.add('hidden');
+  const lobby=rph==='lobby';
+  $('#lobby').classList.toggle('hidden',!lobby);
+  if(lobby){S=null;disp=[];$('#hud').textContent='';$('#role').textContent='';$('#banner').textContent='';flashUntil=0;
+    for(const t of[0,1])$('#l'+t).innerHTML=roster.filter(p=>p.team===t).map(p=>p.name+(p.id===me?' (bạn)':'')).join('<br>')}
+  else if(was==='lobby'){const m=roster.find(p=>p.id===me);if(m){
+    $('#role').textContent='Đội '+TN[m.team]+' · '+VN[m.role]+' · tấn công về bên '+(m.team?'trái':'phải');
+    flash('Bạn là '+VN[m.role],2500)}}
+}
+let flashUntil=0;
+function flash(t,ms){$('#banner').textContent=t;flashUntil=Date.now()+ms}
+function hud(){
+  const t=S.tm,mm=Math.floor(t/60),ss=String(t%60).padStart(2,'0');
+  $('#hud').innerHTML='<span style="color:'+COL[0]+'">Vàng '+S.sc[0]+'</span> – <span style="color:'+COL[1]+'">'+S.sc[1]+' Xanh</span> &nbsp; '+mm+':'+ss;
+  let txt='';
+  if(S.ph==='goal')txt='Bàn thắng! Đội '+TN[S.lt];
+  else if(S.ph==='end')txt=S.sc[0]===S.sc[1]?'Hòa '+S.sc[0]+'–'+S.sc[1]:'Đội '+TN[S.sc[0]>S.sc[1]?0:1]+' thắng';
+  else if(S.ph==='set'){txt=S.ev;const k=roster[S.tk];if(k&&k.id===me)txt+='\nBạn giao bóng: gạt hướng rồi bấm SÚT'}
+  if(Date.now()>flashUntil)$('#banner').textContent=txt;
+}
+// điều khiển
+let js=null,jid=null,kid=null,kick=0,joy={x:0,y:0},keys={};
+const live=()=>rph!=='lobby';
+addEventListener('touchstart',e=>{if(!live())return;e.preventDefault();
+  for(const t of e.changedTouches){
+    if(t.clientX<innerWidth*.55){if(!js){jid=t.identifier;js={ox:t.clientX,oy:t.clientY,x:t.clientX,y:t.clientY}}}
+    else{kid=t.identifier;kick=1}}},{passive:false});
+addEventListener('touchmove',e=>{if(!live())return;e.preventDefault();
+  for(const t of e.changedTouches)if(js&&t.identifier===jid){
+    const dx=t.clientX-js.ox,dy=t.clientY-js.oy,d=Math.hypot(dx,dy)||1,l=Math.min(1,d/50);
+    joy={x:dx/d*l,y:dy/d*l};js.x=js.ox+joy.x*50;js.y=js.oy+joy.y*50}},{passive:false});
+const end=e=>{for(const t of e.changedTouches){
+  if(js&&t.identifier===jid){js=null;joy={x:0,y:0}}
+  if(t.identifier===kid){kick=0;kid=null}}};
+addEventListener('touchend',end);addEventListener('touchcancel',end);
+addEventListener('keydown',e=>keys[e.code]=1);addEventListener('keyup',e=>keys[e.code]=0);
+let last='';
+setInterval(()=>{
+  if(!ws||ws.readyState!==1||!live())return;
+  let x=joy.x+(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
+  let y=joy.y+(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
+  const k=kick||keys.Space||keys.KeyK?1:0;
+  const m=JSON.stringify({t:'in',x:+x.toFixed(2),y:+y.toFixed(2),k});
+  if(m!==last){last=m;ws.send(m)}
+},33);
+// vẽ
+function draw(){
+  const dpr=devicePixelRatio||1,cw=innerWidth,ch=innerHeight;
+  if(cv.width!==Math.round(cw*dpr)||cv.height!==Math.round(ch*dpr)){cv.width=cw*dpr;cv.height=ch*dpr}
+  g.setTransform(dpr,0,0,dpr,0,0);g.fillStyle='#0b1d15';g.fillRect(0,0,cw,ch);
+  const TOP=34,s=Math.min(cw/(W+PAD*2),(ch-TOP)/(H+PAD*2)),ox=(cw-W*s)/2,oy=TOP+((ch-TOP)-H*s)/2;
+  g.save();g.translate(ox,oy);g.scale(s,s);
+  for(let i=0;i<10;i++){g.fillStyle=i%2?'#1c5a37':'#1f6a3f';g.fillRect(i*100,0,100,H)}
+  g.strokeStyle='#e9f1e6';g.lineWidth=3;g.strokeRect(0,0,W,H);
+  g.beginPath();g.moveTo(W/2,0);g.lineTo(W/2,H);g.stroke();
+  g.beginPath();g.arc(W/2,H/2,70,0,7);g.stroke();
+  g.strokeRect(0,H/2-150,130,300);g.strokeRect(W-130,H/2-150,130,300);
+  g.strokeRect(-22,H/2-90,22,180);g.strokeRect(W,H/2-90,22,180);
+  if(S){
+    g.textAlign='center';g.textBaseline='middle';
+    S.p.forEach((p,i)=>{
+      const d=disp[i]||(disp[i]={x:p[0],y:p[1]});d.x+=(p[0]-d.x)*.4;d.y+=(p[1]-d.y)*.4;
+      const r=roster[i];if(!r)return;
+      g.beginPath();g.arc(d.x,d.y,PR,0,7);g.fillStyle=COL[r.team];g.fill();
+      g.lineWidth=r.id===me?5:2;g.strokeStyle=r.id===me?'#fff':'#0b1d15';g.stroke();
+      if(S.ph==='set'&&i===S.tk){g.beginPath();g.arc(d.x,d.y,PR+7,0,7);g.lineWidth=3;g.strokeStyle='#fff';g.setLineDash([6,5]);g.stroke();g.setLineDash([])}g.fillStyle=r.team?'#fff':'#111';g.font='700 13px system-ui';g.fillText(AB[r.role],d.x,d.y);
+      if(!r.bot){g.fillStyle='#fff';g.font='600 13px system-ui';g.fillText(r.name,d.x,d.y-PR-9)}
+    });
+    ball.x+=(S.b[0]-ball.x)*.5;ball.y+=(S.b[1]-ball.y)*.5;
+    g.beginPath();g.arc(ball.x,ball.y,BR,0,7);g.fillStyle='#fff';g.fill();g.lineWidth=2;g.strokeStyle='#222';g.stroke();
+  }
+  g.restore();
+  if(live()){
+    if(js){g.lineWidth=3;g.strokeStyle='#ffffff66';g.beginPath();g.arc(js.ox,js.oy,50,0,7);g.stroke();
+      g.fillStyle='#ffffff88';g.beginPath();g.arc(js.x,js.y,22,0,7);g.fill()}
+    const bx=cw-90,by=ch-90;g.beginPath();g.arc(bx,by,44,0,7);
+    g.fillStyle=kick?'#ffcf33':'#ffcf3355';g.fill();g.fillStyle='#111';g.font='800 16px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText('SÚT',bx,by);
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+</script></body></html>
